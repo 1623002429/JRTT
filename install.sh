@@ -2,11 +2,11 @@
 # ============================================================
 #  头条发布助手 · 环境一键安装（在线版，替代 termux_pkgs.tar.gz）
 #  用法：手机 Termux 里执行
-#     curl -sL https://raw.githubusercontent.com/1623002429/-/refs/heads/main/install.sh | bash
+#     curl -sL https://raw.githubusercontent.com/1623002429/JRTT/refs/heads/main/install.sh | bash
 # ============================================================
 
 # 脚本和 APK 的下载地址（改成你自己的 GitHub 地址即可）
-SCRIPT_URL="https://raw.githubusercontent.com/1623002429/-/refs/heads/main/fake_server.py"
+SCRIPT_URL="https://raw.githubusercontent.com/1623002429/JRTT/refs/heads/main/fake_server.py"
 # APK_URL 留空则不下载 APK；填上发布助手 APK 的直链则自动下载到“下载”目录
 APK_URL=""
 

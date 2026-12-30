@@ -36,7 +36,7 @@ VERIFY_PLAY_URL   = True     # 是否请求 VOD 校验真实地址（拿不到�
 #   局域网：http://电脑IP:8000/fake_server.py   （电脑双击 一键更新.bat 即可）
 #   公网：  任意能直链到 .py 的地址（gist raw 等），手机用流量也能更
 # 留空 = 关闭自更新。
-UPDATE_URL      = "https://raw.githubusercontent.com/1623002429/-/refs/heads/main/fake_server.py"
+UPDATE_URL      = "https://raw.githubusercontent.com/1623002429/JRTT/refs/heads/main/fake_server.py"
 UPDATE_INTERVAL = 15         # 检查间隔（秒）。15 秒 ≈ 电脑点完手机十几秒内自动更新
 CLEAR_POOL_ON_UPDATE = True  # 更新成功后清空素材池，重启自动重新收割（不用旧素材）
 UPDATE_MARK     = os.path.join(BASE, '.updated_flag')  # 自动更新标记，用于回报电脑"成功"
