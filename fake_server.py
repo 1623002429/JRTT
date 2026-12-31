@@ -36,13 +36,13 @@ VERIFY_PLAY_URL   = True     # 是否请求 VOD 校验真实地址（拿不到�
 #   局域网：http://电脑IP:8000/fake_server.py   （电脑双击 一键更新.bat 即可）
 #   公网：  任意能直链到 .py 的地址（gist raw 等），手机用流量也能更
 # 留空 = 关闭自更新。
-UPDATE_URL      = "https://raw.githubusercontent.com/1623002429/JRTT/refs/heads/main/fake_server.py"
+UPDATE_URL      = ""          # 关闭自动更新（手机连不上 GitHub，先关掉）
 UPDATE_INTERVAL = 15         # 检查间隔（秒）。15 秒 ≈ 电脑点完手机十几秒内自动更新
 CLEAR_POOL_ON_UPDATE = True  # 更新成功后清空素材池，重启自动重新收割（不用旧素材）
 UPDATE_MARK     = os.path.join(BASE, '.updated_flag')  # 自动更新标记，用于回报电脑"成功"
 
 # ── 远程急停开关：GitHub 上 control.txt，「1」= 正常，「0」= 停用 ──
-CONTROL_URL      = "https://raw.githubusercontent.com/1623002429/JRTT/refs/heads/main/control.txt"
+CONTROL_URL      = ""          # 关闭急停开关（同样依赖 GitHub，先关掉）
 CONTROL_INTERVAL = 45        # 每 45 秒检查一次开关
 
 # ── 纯 Python AES-128-CBC + PKCS7（与标准实现等价） ──────────
@@ -582,6 +582,8 @@ def update_loop():
 
 def control_enabled():
     """读 GitHub 上的 control.txt。「0」/off/stop = 停用；其它或网络失败 = 正常。"""
+    if not CONTROL_URL:
+        return True
     try:
         v = http_get(CONTROL_URL, UA_M, timeout=15).strip()
         return not (v == '0' or v.lower() in ('off', 'false', 'stop', 'disable', 'disabled', 'no'))
@@ -591,6 +593,8 @@ def control_enabled():
 
 def control_loop():
     """后台定时检查开关，被关了就立即停止服务。"""
+    if not CONTROL_URL:
+        return
     while True:
         time.sleep(CONTROL_INTERVAL)
         if not control_enabled():
