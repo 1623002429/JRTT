@@ -26,9 +26,9 @@ KEYWORDS  = ['军事装备视频', '中国空军视频', '导弹试射视频', '
 # ── 视频验证增强（真正的废号根因：下载没完成就发布 → 半截文件 → 报"格式不对"）──
 # 小视频(几MB)秒下完没事；大文件下得慢，脚本没等下载完就去发布 → 竞态。
 # 所以真正该按「文件体积」过滤，只留下载得快的小视频。
-MAX_VIDEO_SECONDS = 900      # 时长上限（秒），大小过滤才是真正门槛
-MAX_VIDEO_MB      = 20       # 只收 ≤20MB 的小视频；大文件下载慢，必触发"没下完就发布"竞态
-VERIFY_PLAY_URL   = True     # 请求 VOD 校验真实地址 + 拿文件体积
+MAX_VIDEO_SECONDS = 900      # 时长上限（秒）= 15 分钟
+MAX_VIDEO_MB      = 150      # 体积提示阈值（15分钟约150MB），只提示、不拒绝
+VERIFY_PLAY_URL   = True     # 请求 VOD 校验真实地址（拿不到的才是真废号）
 
 # ── 自更新：一键把最新脚本同步到手机（服务器拉取 → 替换自己 → 重启）────
 # 把 UPDATE_URL 填成最新 fake_server.py 的直链：
@@ -293,7 +293,7 @@ def is_real_video(gid):
                 return False
         except (ValueError, TypeError):
             pass
-        # ── 真实地址核验 + 体积过滤：大文件下载慢，会触发"没下完就发布"竞态 ──
+        # ── 真实地址核验：拿不到地址才拒绝；体积只提示（大文件可能踩"没下完就发布"竞态）──
         if VERIFY_PLAY_URL:
             main_url, size_bytes = resolve_play_url(tok)
             if not main_url:
@@ -301,10 +301,8 @@ def is_real_video(gid):
                 return False
             if size_bytes:
                 mb = size_bytes // 1024 // 1024
-                if mb > MAX_VIDEO_MB:
-                    log(f'[verify] {gid}: reject 文件太大 ({mb}MB > {MAX_VIDEO_MB}MB，下载慢易触发未下完就发布)')
-                    return False
-                log(f'[verify] {gid}: 真实地址OK 体积 {mb}MB')
+                warn = ' ⚠大文件,可能踩竞态' if mb > MAX_VIDEO_MB else ''
+                log(f'[verify] {gid}: 真实地址OK 体积 {mb}MB{warn}')
         # ── 稳定性过滤:只收发布超过24小时的(不会再被删的) ──
         pub_time = ai.get('publishTime')
         if pub_time:
