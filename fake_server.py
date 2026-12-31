@@ -23,13 +23,12 @@ KEYWORDS  = ['军事装备视频', '中国空军视频', '导弹试射视频', '
              '国际局势视频', '国际热点视频', '俄乌冲突视频', '中东局势视频', '台海局势视频', '中美关系视频',
              '古巴局势视频', '美国古巴冲突视频', '美国动武视频']
 
-# ── 视频验证增强（排查"废文件号"）────────────────────────────
-# 修正：脚本下载超时是 300s（5分钟），14分钟/137MB 在 WiFi 下也能下，
-# 所以之前"文件>30MB 必废"的结论是错的（被服务器里一条误导注释带偏）。
-# 正确做法：时长放宽到正版同等的 15 分钟；真实地址能解析=视频真的能下。
-MAX_VIDEO_SECONDS = 900      # 时长上限（秒），15 分钟 — 对齐正版"14分钟能发"
-MAX_VIDEO_MB      = 800      # 体积仅用于日志提示，不再作为拒绝依据
-VERIFY_PLAY_URL   = True     # 是否请求 VOD 校验真实地址（拿不到的才是真废号）
+# ── 视频验证增强（真正的废号根因：下载没完成就发布 → 半截文件 → 报"格式不对"）──
+# 小视频(几MB)秒下完没事；大文件下得慢，脚本没等下载完就去发布 → 竞态。
+# 所以真正该按「文件体积」过滤，只留下载得快的小视频。
+MAX_VIDEO_SECONDS = 900      # 时长上限（秒），大小过滤才是真正门槛
+MAX_VIDEO_MB      = 20       # 只收 ≤20MB 的小视频；大文件下载慢，必触发"没下完就发布"竞态
+VERIFY_PLAY_URL   = True     # 请求 VOD 校验真实地址 + 拿文件体积
 
 # ── 自更新：一键把最新脚本同步到手机（服务器拉取 → 替换自己 → 重启）────
 # 把 UPDATE_URL 填成最新 fake_server.py 的直链：
@@ -294,7 +293,7 @@ def is_real_video(gid):
                 return False
         except (ValueError, TypeError):
             pass
-        # ── 真实地址核验：拿不到地址 = 真正的"提取不到"，才拒绝 ──
+        # ── 真实地址核验 + 体积过滤：大文件下载慢，会触发"没下完就发布"竞态 ──
         if VERIFY_PLAY_URL:
             main_url, size_bytes = resolve_play_url(tok)
             if not main_url:
@@ -302,8 +301,10 @@ def is_real_video(gid):
                 return False
             if size_bytes:
                 mb = size_bytes // 1024 // 1024
-                flag = ' ⚠大文件(脚本下载可能吃力)' if mb > MAX_VIDEO_MB else ''
-                log(f'[verify] {gid}: 真实地址OK 体积 {mb}MB{flag}')
+                if mb > MAX_VIDEO_MB:
+                    log(f'[verify] {gid}: reject 文件太大 ({mb}MB > {MAX_VIDEO_MB}MB，下载慢易触发未下完就发布)')
+                    return False
+                log(f'[verify] {gid}: 真实地址OK 体积 {mb}MB')
         # ── 稳定性过滤:只收发布超过24小时的(不会再被删的) ──
         pub_time = ai.get('publishTime')
         if pub_time:
