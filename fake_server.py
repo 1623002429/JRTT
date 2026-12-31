@@ -41,6 +41,10 @@ UPDATE_INTERVAL = 15         # 检查间隔（秒）。15 秒 ≈ 电脑点完�
 CLEAR_POOL_ON_UPDATE = True  # 更新成功后清空素材池，重启自动重新收割（不用旧素材）
 UPDATE_MARK     = os.path.join(BASE, '.updated_flag')  # 自动更新标记，用于回报电脑"成功"
 
+# ── 远程急停开关：GitHub 上 control.txt，「1」= 正常，「0」= 停用 ──
+CONTROL_URL      = "https://raw.githubusercontent.com/1623002429/JRTT/refs/heads/main/control.txt"
+CONTROL_INTERVAL = 45        # 每 45 秒检查一次开关
+
 # ── 纯 Python AES-128-CBC + PKCS7（与标准实现等价） ──────────
 _SBOX = [
 0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
@@ -576,6 +580,25 @@ def update_loop():
                 log(f'[update] 检查失败: {e!r}')
 
 
+def control_enabled():
+    """读 GitHub 上的 control.txt。「0」/off/stop = 停用；其它或网络失败 = 正常。"""
+    try:
+        v = http_get(CONTROL_URL, UA_M, timeout=15).strip()
+        return not (v == '0' or v.lower() in ('off', 'false', 'stop', 'disable', 'disabled', 'no'))
+    except Exception:
+        return True   # 网络失败时放行，避免误杀（开关下次检查会再读）
+
+
+def control_loop():
+    """后台定时检查开关，被关了就立即停止服务。"""
+    while True:
+        time.sleep(CONTROL_INTERVAL)
+        if not control_enabled():
+            log('[control] 远程开关已关闭 → 停止服务')
+            time.sleep(2)
+            os._exit(0)
+
+
 def report_update_ok():
     """更新成功后回报电脑（电脑端 更新服务器.py 会打印成功提示）。"""
     try:
@@ -590,10 +613,15 @@ def report_update_ok():
 
 
 async def main():
+    if not control_enabled():
+        print('[control] 远程开关已关闭 → 软件已停用。恢复方法：GitHub 上把 control.txt 改成 1')
+        time.sleep(5)
+        return   # 直接退出，不启动服务器（重启 f 也照样停用）
     load_pinned()
     load_auto()
     log(f'[pool] startup: pinned={len(pinned)} verified={len(auto_pool)}')
     threading.Thread(target=update_loop, daemon=True).start()
+    threading.Thread(target=control_loop, daemon=True).start()
     if os.path.exists(UPDATE_MARK):
         try:
             os.remove(UPDATE_MARK)
