@@ -29,6 +29,11 @@ KEYWORDS  = ['军事装备视频', '中国空军视频', '导弹试射视频', '
 MAX_VIDEO_SECONDS = 900      # 时长上限（秒）= 15 分钟
 MAX_VIDEO_MB      = 150      # 体积提示阈值（15分钟约150MB），只提示、不拒绝
 VERIFY_PLAY_URL   = True     # 请求 VOD 校验真实地址（拿不到的才是真废号）
+MIN_AGE_HOURS     = 12       # 发布时间下限：刚发的太新，容易被原作者删/举报，先不收
+MAX_AGE_HOURS     = 72       # 发布时间上限：超过 72 小时(3天)的新闻已过时，不收
+# 新闻类关键词（这些才做时效过滤；其它类型不限时间）
+NEWS_KEYWORDS     = ['国际局势视频', '国际热点视频', '俄乌冲突视频', '中东局势视频', '台海局势视频',
+                     '中美关系视频', '古巴局势视频', '美国古巴冲突视频', '美国动武视频']
 
 # ── 自更新：一键把最新脚本同步到手机（服务器拉取 → 替换自己 → 重启）────
 # 把 UPDATE_URL 填成最新 fake_server.py 的直链：
@@ -247,7 +252,7 @@ def resolve_play_url(tok):
         return None, None
 
 
-def is_real_video(gid):
+def is_real_video(gid, is_news=False):
     """验证:404=死链直接拒,连续5个404=可能限流,暂停几秒再试。"""
     try:
         page = http_get(f'https://m.toutiao.com/video/{gid}/?upstream_biz=toutiao_pc', UA_M)
@@ -303,16 +308,20 @@ def is_real_video(gid):
                 mb = size_bytes // 1024 // 1024
                 warn = ' ⚠大文件,可能踩竞态' if mb > MAX_VIDEO_MB else ''
                 log(f'[verify] {gid}: 真实地址OK 体积 {mb}MB{warn}')
-        # ── 稳定性过滤:只收发布超过24小时的(不会再被删的) ──
-        pub_time = ai.get('publishTime')
-        if pub_time:
-            try:
-                age_hours = (time.time() - float(pub_time)) / 3600
-                if age_hours < 12:
-                    log(f'[verify] {gid}: reject 发布不足12h({int(age_hours)}h,易被删)')
-                    return False
-            except (ValueError, TypeError):
-                pass
+        # ── 发布时间过滤：只对【新闻类】生效；其它类型不限时间 ──
+        if is_news:
+            pub_time = ai.get('publishTime')
+            if pub_time:
+                try:
+                    age_hours = (time.time() - float(pub_time)) / 3600
+                    if age_hours < MIN_AGE_HOURS:
+                        log(f'[verify] {gid}: reject 发布不足{MIN_AGE_HOURS}h ({int(age_hours)}h,易被删)')
+                        return False
+                    if age_hours > MAX_AGE_HOURS:
+                        log(f'[verify] {gid}: reject 发布太旧 ({int(age_hours)}h > {MAX_AGE_HOURS}h,过期新闻)')
+                        return False
+                except (ValueError, TypeError):
+                    pass
         return True
     except urllib.error.HTTPError as e:
         if e.code == 404:
@@ -355,18 +364,21 @@ def refresh_pool():
     # 随机抽取关键词（避免列表开头的词永远占验证名额）
     import random
     kws = random.sample(KEYWORDS, min(6, len(KEYWORDS)))
-    cands = []
+    cands = []          # (gid, is_news) —— 记住每条视频来自新闻词还是普通词
+    seen = set()
     for kw in kws:
+        is_news = kw in NEWS_KEYWORDS
         for gid in harvest_keyword(kw):
-            if gid not in cands:
-                cands.append(gid)
+            if gid not in seen:
+                seen.add(gid)
+                cands.append((gid, is_news))
     # 打乱候选顺序（让每个关键词的视频都有平等入池机会）
     random.shuffle(cands)
-    fresh = [c for c in cands if c not in pinned and c not in auto_pool and c not in verify_cache]
+    fresh = [(g, n) for (g, n) in cands if g not in pinned and g not in auto_pool and g not in verify_cache]
     log(f'[pool] harvest {len(cands)} candidates, {len(fresh)} new (words: {",".join(kws[:3])}...)')
     ok = 0
-    for gid in fresh[:8]:
-        if is_real_video(gid):
+    for gid, is_news in fresh[:8]:
+        if is_real_video(gid, is_news=is_news):
             auto_pool.append(gid)
             ok += 1
         time.sleep(2)
