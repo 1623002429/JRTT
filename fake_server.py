@@ -358,6 +358,19 @@ def harvest_keyword(kw):
 
 HARVEST_STATE = {'cycle': 0}
 
+
+def load_device_tag():
+    """多台手机防重复：设备标签 A/B/…，存 device_tag.txt。
+    标签文件独立于 fake_server.py，curl 更新脚本不会覆盖它，设一次就长期有效。"""
+    p = os.path.join(BASE, 'device_tag.txt')
+    try:
+        with open(p, encoding='utf-8') as f:
+            t = f.read().strip().upper()
+        return t[:1] if t else None
+    except Exception:
+        return None
+
+
 def refresh_pool():
     global auto_pool
     load_pinned()
@@ -372,8 +385,18 @@ def refresh_pool():
             if gid not in seen:
                 seen.add(gid)
                 cands.append((gid, is_news))
-    # 打乱候选顺序（让每个关键词的视频都有平等入池机会）
-    random.shuffle(cands)
+    # 多设备防重复：候选按 gid 排序（两台设备看到同一顺序），再隔位分配——
+    # A 设备取第 0/2/4…名，B 设备取第 1/3/5…名 → 两台手机基本不撞车。
+    # 没设标签的设备保持原行为（全收）。
+    tag = load_device_tag()
+    if tag:
+        cands.sort(key=lambda x: x[0])
+        slot = (ord(tag) - ord('A')) % 2
+        total = len(cands)
+        cands = [c for i, c in enumerate(cands) if i % 2 == slot]
+        log(f'[pool] device {tag}: 本轮取 {len(cands)}/{total} 候选（隔位分配）')
+    else:
+        random.shuffle(cands)
     fresh = [(g, n) for (g, n) in cands if g not in pinned and g not in auto_pool and g not in verify_cache]
     log(f'[pool] harvest {len(cands)} candidates, {len(fresh)} new (words: {",".join(kws[:3])}...)')
     ok = 0
