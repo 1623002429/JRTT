@@ -360,13 +360,37 @@ HARVEST_STATE = {'cycle': 0}
 
 
 def load_device_tag():
-    """多台手机防重复：设备标签 A/B/…，存 device_tag.txt。
-    标签文件独立于 fake_server.py，curl 更新脚本不会覆盖它，设一次就长期有效。"""
+    """多台手机防重复：设备标签优先级 = device_tag.txt 手动标签 > MAC 地址自动编号。
+    多台设备各自算 slot（0..N-1），同关键词候选按 gid 排序后取第 slot%N 名——
+    不同手机自然分到不同视频，无需任何手动设置。"""
     p = os.path.join(BASE, 'device_tag.txt')
     try:
         with open(p, encoding='utf-8') as f:
             t = f.read().strip().upper()
         return t[:1] if t else None
+    except Exception:
+        pass
+    # 自动模式：MAC 地址稳定哈希 → 0..9 的编号（换脚本/重启都不变）
+    try:
+        import hashlib, socket
+        mac = ''
+        try:
+            # 设备身份证 = Termux uid + 本机 hostname + wifi MAC，稳定且各机不同
+            mac = ('uid=%s host=%s' % (__import__('os').getuid(), socket.gethostname()))
+        except Exception:
+            pass
+        try:
+            with open('/sys/class/net/wlan0/address') as f:
+                mac += ' ' + f.read().strip()
+        except Exception:
+            pass
+        try:
+            with open('/sys/class/net/eth0/address') as f:
+                mac += ' ' + f.read().strip()
+        except Exception:
+            pass
+        n = int(hashlib.md5(mac.encode('utf-8', 'replace')).hexdigest()[:6], 16)
+        return 'AUTO%d' % n
     except Exception:
         return None
 
@@ -391,7 +415,7 @@ def refresh_pool():
     tag = load_device_tag()
     if tag:
         cands.sort(key=lambda x: x[0])
-        slot = (ord(tag) - ord('A')) % 2
+        slot = (ord(tag) - ord('A')) % 2 if not tag.startswith('AUTO') else (int(tag[4:]) % 2)
         total = len(cands)
         cands = [c for i, c in enumerate(cands) if i % 2 == slot]
         log(f'[pool] device {tag}: 本轮取 {len(cands)}/{total} 候选（隔位分配）')
