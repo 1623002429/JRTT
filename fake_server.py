@@ -27,7 +27,7 @@ KEYWORDS  = ['军事装备视频', '中国空军视频', '导弹试射视频', '
 # 小视频(几MB)秒下完没事；大文件下得慢，脚本没等下载完就去发布 → 竞态。
 # 所以真正该按「文件体积」过滤，只留下载得快的小视频。
 MAX_VIDEO_SECONDS = 360      # 时长上限（秒）= 6 分钟，超时直接拒
-MAX_VIDEO_MB      = 60       # 体积提示阈值（6分钟约60MB），只提示、不拒绝
+MAX_VIDEO_MB      = 0        # 体积过滤已关闭：时长≤6分钟已控制住体积，不再看大小
 VERIFY_PLAY_URL   = True     # 请求 VOD 校验真实地址（拿不到的才是真废号）
 MIN_AGE_HOURS     = 12       # 发布时间下限：刚发的太新，容易被原作者删/举报，先不收
 MAX_AGE_HOURS     = 72       # 发布时间上限：超过 72 小时(3天)的新闻已过时，不收
@@ -298,7 +298,7 @@ def is_real_video(gid, is_news=False):
                 return False
         except (ValueError, TypeError):
             pass
-        # ── 真实地址核验：拿不到地址才拒绝；体积只提示（大文件可能踩"没下完就发布"竞态）──
+        # ── 真实地址核验：拿不到地址才拒绝（体积不管：时长≤6分钟已经把体积卡住了）──
         if VERIFY_PLAY_URL:
             main_url, size_bytes = resolve_play_url(tok)
             if not main_url:
@@ -306,8 +306,7 @@ def is_real_video(gid, is_news=False):
                 return False
             if size_bytes:
                 mb = size_bytes // 1024 // 1024
-                warn = ' ⚠大文件,可能踩竞态' if mb > MAX_VIDEO_MB else ''
-                log(f'[verify] {gid}: 真实地址OK 体积 {mb}MB{warn}')
+                log(f'[verify] {gid}: 真实地址OK 体积 {mb}MB')
         # ── 发布时间过滤：只对【新闻类】生效；其它类型不限时间 ──
         if is_news:
             pub_time = ai.get('publishTime')
