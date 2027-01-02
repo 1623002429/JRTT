@@ -343,9 +343,9 @@ def harvest_keyword(kw):
     found = []
     for attempt in range(2):
         try:
-            # pd=video + mobile UA returns REAL video pages (not articles about videos)
+            # filter_latest=1 = 只搜近期视频（实测返回 98~156h 内的短视频，而非数年前的老库存）
             src = http_get('https://so.toutiao.com/search?dvpf=m&keyword='
-                           + urllib.parse.quote(kw) + '&source=input&pd=video', UA_M)
+                           + urllib.parse.quote(kw) + '&source=input&pd=video&action_type=filter&filter_type=video&filter_latest=1', UA_M)
             for gid in re.findall(r'"(?:gid|group_id|groupId|video_id)"\s*[:=]\s*"?(7\d{17,19})', src):
                 if gid not in found:
                     found.append(gid)
