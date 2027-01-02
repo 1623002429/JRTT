@@ -514,6 +514,38 @@ def next_vid(skip=None, exclude=None):
     return fresh[0]
 
 
+_LIVE_REAP_LOCK = threading.Lock()
+
+def live_pick(skip=None, exclude=None):
+    """按需实时取号：池子没有新鲜号时，现场收割一批，验出一条能用的直接返回。
+    池子退化为'缓存'，没有也不耽误发号。"""
+    with _LIVE_REAP_LOCK:
+        # 先看池里还有没有没发过的
+        v = next_vid(skip, exclude)
+        if v != FALLBACK:
+            return v
+        # 池子空/全发过 → 现场收割
+        import random as _r
+        kws = _r.sample(KEYWORDS, min(4, len(KEYWORDS)))
+        got = []
+        for kw in kws:
+            for gid in harvest_keyword(kw):
+                if gid not in got and gid not in sent_ids and gid not in verify_cache:
+                    got.append(gid)
+        _r.shuffle(got)
+        log(f'[live] 池空，实时收割 {len(got)} 候选 (words: {",".join(kws[:2])}...)')
+        for gid in got[:15]:
+            if is_real_video(gid):
+                log(f'[live] 现场验过 {gid}，直接派发')
+                auto_pool.append(gid)
+                save_auto()
+                return gid
+            time.sleep(1)
+        # 一个都没验过：兜底
+        log('[live] 实时收割也全军覆没，用兜底号')
+        return FALLBACK
+
+
 # ── WS 服务端（协议不变） ───────────────────────────────────
 clients = set()
 
@@ -569,7 +601,7 @@ async def handle(ws):
                         failed_ids.add(last_sent)
                         log(f'[feedback] {last_sent} 处理失败，不再派发 (共{len(failed_ids)}条黑名单)')
                 if '取文件号' in pt:
-                    vid = next_vid(skip=last_sent, exclude=failed_ids)
+                    vid = live_pick(skip=last_sent, exclude=failed_ids)
                     last_sent = vid
                     add_sent(vid)  # 持久化记录，重启也不重发
                     sent_ids.add(vid)
