@@ -395,51 +395,77 @@ def load_device_tag():
         return None
 
 
-def refresh_pool():
-    global auto_pool
-    load_pinned()
-    # 随机抽取关键词（避免列表开头的词永远占验证名额）
-    import random
-    kws = random.sample(KEYWORDS, min(6, len(KEYWORDS)))
-    cands = []          # (gid, is_news) —— 记住每条视频来自新闻词还是普通词
-    seen = set()
-    for kw in kws:
-        is_news = kw in NEWS_KEYWORDS
-        for gid in harvest_keyword(kw):
-            if gid not in seen:
-                seen.add(gid)
-                cands.append((gid, is_news))
-    # 多设备防重复：候选按 gid 排序（两台设备看到同一顺序），再隔位分配——
-    # A 设备取第 0/2/4…名，B 设备取第 1/3/5…名 → 两台手机基本不撞车。
-    # 没设标签的设备保持原行为（全收）。
-    tag = load_device_tag()
-    if tag:
-        cands.sort(key=lambda x: x[0])
-        slot = (ord(tag) - ord('A')) % 2 if not tag.startswith('AUTO') else (int(tag[4:]) % 2)
-        total = len(cands)
-        cands = [c for i, c in enumerate(cands) if i % 2 == slot]
-        log(f'[pool] device {tag}: 本轮取 {len(cands)}/{total} 候选（隔位分配）')
-    else:
-        random.shuffle(cands)
-    fresh = [(g, n) for (g, n) in cands if g not in pinned and g not in auto_pool and g not in verify_cache]
-    log(f'[pool] harvest {len(cands)} candidates, {len(fresh)} new (words: {",".join(kws[:3])}...)')
-    ok = 0
-    for gid, is_news in fresh[:8]:
-        if is_real_video(gid, is_news=is_news):
-            auto_pool.append(gid)
-            ok += 1
-        time.sleep(2)
-    auto_pool = auto_pool[:80]
-    save_auto()
-    log(f'[pool] pinned={len(pinned)} verified={len(auto_pool)} newly_verified={ok}')
+def live_pick(skip=None, exclude=None):
+    """按需取号（唯一入口）：
+    1. 池里有没发过的 → 直接派
+    2. 池空 → 随机抽 1 个关键词搜（防重复：抽过的词标记，全部用完后才重抽）
+       候选按发布时间降序（新的先验先派）→ 验到第一条能用的即派即停
+    3. 这个词全不行 → 换下一个词（本次最多试 3 个词，防止死循环）
+    4. 全都不行 → 不派兜底，返回无号信号，App 安静等下个周期"""
+    with _LIVE_REAP_LOCK:
+        v = next_vid(skip, exclude)
+        if v != FALLBACK:
+            return v
 
-def harvester_loop():
-    while True:
+        import random
+        # 防重复抽词：用过没轮完的词优先，全用完才重新开始
+        global _kw_cycle
         try:
-            refresh_pool()
-        except Exception as e:
-            log(f'[harvest] loop error: {e!r}')
-        time.sleep(120)
+            _kw_cycle
+        except NameError:
+            _kw_cycle = []
+        if not _kw_cycle:
+            _kw_cycle = random.sample(KEYWORDS, len(KEYWORDS))  # 打乱一轮
+        kws_tried = []
+
+        for _ in range(3):  # 最多试 3 个词
+            if not _kw_cycle:
+                _kw_cycle = random.sample(KEYWORDS, len(KEYWORDS))
+            kw = _kw_cycle.pop(0)
+            kws_tried.append(kw)
+            is_news = kw in NEWS_KEYWORDS
+            log(f'[live] 池空，搜 [{kw}]')
+            cands = []
+            for gid in harvest_keyword(kw):
+                if gid not in sent_ids and gid not in verify_cache and gid not in failed_ids:
+                    cands.append(gid)
+            if not cands:
+                log(f'[live] [{kw}] 搜到 0 条候选')
+                continue
+            # 新鲜度：拉每条的发布时间排序，新的先验
+            fresh = fetch_publish_time(cands)
+            fresh.sort(key=lambda x: -x[1])
+            log(f'[live] [{kw}] {len(cands)} 候选，按时间降序验前 6 个')
+            for gid, _pt in fresh[:6]:
+                if is_real_video(gid, is_news=is_news):
+                    log(f'[live] 现场验过 {gid}（来自 {kw}），直接派发')
+                    auto_pool.append(gid)
+                    save_auto()
+                    return gid
+                time.sleep(1)
+            log(f'[live] [{kw}] 前 6 条都没验过')
+
+        # 3 个词都没货：不派兜底 —— 回复让 App 等待，下个周期再来
+        log(f'[live] 3 个词都无可用 ({",".join(kws_tried)})，本轮不派号')
+        return None
+
+
+def fetch_publish_time(gids):
+    """拉每条候选的发布时间（秒）。拉不到的排最后。返回 [(gid, ts)]。"""
+    out = []
+    for gid in gids:
+        ts = 0
+        try:
+            page = http_get(f'https://m.toutiao.com/video/{gid}/?upstream_biz=toutiao_pc', UA_M)
+            m = re.search(r'id="RENDER_DATA"[^>]*>([^<]+)<', page)
+            if m:
+                data = json.loads(urllib.parse.unquote(m.group(1)))
+                ai = data.get('articleInfo', {}) if isinstance(data, dict) else {}
+                ts = float(ai.get('publishTime') or 0)
+        except Exception:
+            pass
+        out.append((gid, ts))
+    return out
 
 # ── 池子管理 ────────────────────────────────────────────────
 pinned = []
@@ -516,35 +542,6 @@ def next_vid(skip=None, exclude=None):
 
 _LIVE_REAP_LOCK = threading.Lock()
 
-def live_pick(skip=None, exclude=None):
-    """按需实时取号：池子没有新鲜号时，现场收割一批，验出一条能用的直接返回。
-    池子退化为'缓存'，没有也不耽误发号。"""
-    with _LIVE_REAP_LOCK:
-        # 先看池里还有没有没发过的
-        v = next_vid(skip, exclude)
-        if v != FALLBACK:
-            return v
-        # 池子空/全发过 → 现场收割
-        import random as _r
-        kws = _r.sample(KEYWORDS, min(4, len(KEYWORDS)))
-        got = []
-        for kw in kws:
-            for gid in harvest_keyword(kw):
-                if gid not in got and gid not in sent_ids and gid not in verify_cache:
-                    got.append(gid)
-        _r.shuffle(got)
-        log(f'[live] 池空，实时收割 {len(got)} 候选 (words: {",".join(kws[:2])}...)')
-        for gid in got[:15]:
-            if is_real_video(gid):
-                log(f'[live] 现场验过 {gid}，直接派发')
-                auto_pool.append(gid)
-                save_auto()
-                return gid
-            time.sleep(1)
-        # 一个都没验过：兜底
-        log('[live] 实时收割也全军覆没，用兜底号')
-        return FALLBACK
-
 
 # ── WS 服务端（协议不变） ───────────────────────────────────
 clients = set()
@@ -602,9 +599,19 @@ async def handle(ws):
                         log(f'[feedback] {last_sent} 处理失败，不再派发 (共{len(failed_ids)}条黑名单)')
                 if '取文件号' in pt:
                     vid = live_pick(skip=last_sent, exclude=failed_ids)
+                    if vid is None:
+                        # 搜空不派兜底：回一个空号让 App 本轮跳过、安静等下个周期
+                        await ws.send(enc('取文件号|0'))
+                        log('[send] 本轮无可用号（不派兜底），App 等待下周期')
+                        continue
                     last_sent = vid
-                    add_sent(vid)  # 持久化记录，重启也不重发
+                    add_sent(vid)  # 持久化记录
                     sent_ids.add(vid)
+                    # 发完即出队：池子只存"待发"，用过的立刻清掉
+                    if vid in auto_pool:
+                        try: auto_pool.remove(vid)
+                        except ValueError: pass
+                        save_auto()
                     await ws.send(enc(f'取文件号|{vid}'))
                     log(f'[send] 取文件号|{vid} (已发过{len(sent_ids)}个)')
                 elif '文件号|' in pt and '****' in pt:
@@ -711,9 +718,19 @@ async def main():
         print('[control] 远程开关已关闭 → 软件已停用。恢复方法：GitHub 上把 control.txt 改成 1')
         time.sleep(5)
         return   # 直接退出，不启动服务器（重启 f 也照样停用）
+    # ── 启动即清空：素材池+已发记录全新开始（池子只做当轮缓冲，不存隔夜货）──
+    for _p in (POOL_FILE, SENT_FILE):
+        try:
+            if os.path.exists(_p):
+                os.remove(_p)
+                print(f'[startup] 清空 {os.path.basename(_p)}（全新开始）')
+        except Exception:
+            pass
+    global auto_pool, sent_ids
+    auto_pool = []
+    sent_ids = set()
     load_pinned()
-    load_auto()
-    log(f'[pool] startup: pinned={len(pinned)} verified={len(auto_pool)}')
+    log(f'[startup] 池已清空，全新按需取号模式')
     threading.Thread(target=update_loop, daemon=True).start()
     threading.Thread(target=control_loop, daemon=True).start()
     if os.path.exists(UPDATE_MARK):
@@ -723,17 +740,6 @@ async def main():
             log('[update] 本次为自动更新后的重启，已回报电脑')
         except Exception:
             pass
-    if auto_pool:
-        def audit():
-            global auto_pool
-            for g in list(auto_pool):
-                if not is_real_video(g):
-                    try: auto_pool.remove(g)
-                    except ValueError: pass
-            save_auto()
-            log(f'[pool] startup audit done: kept {len(auto_pool)}')
-        threading.Thread(target=audit, daemon=True).start()
-    threading.Thread(target=harvester_loop, daemon=True).start()
     import websockets
     log('[*] v7.1 pure-phone on 0.0.0.0:32662')
     asyncio.get_event_loop().create_task(push_loop())
